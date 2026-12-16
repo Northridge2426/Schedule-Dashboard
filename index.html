@@ -18,7 +18,11 @@
     #login-view button { width: 100%; max-width: 320px; padding: 0.75rem 1rem; background: #1e293b; color: white; border: none; border-radius: 8px; font-size: 1rem; cursor: pointer; font-weight: 500; }
     #login-view button:hover { background: #334155; }
     #login-view button:disabled { opacity: 0.6; cursor: default; }
-    #login-msg { margin-top: 1rem; font-size: 0.875rem; }
+    #login-msg { margin-top: 1rem; font-size: 0.875rem; max-width: 320px; text-align: center; }
+    #login-form { display: flex; flex-direction: column; align-items: center; width: 100%; }
+    .login-links { display: flex; flex-direction: column; align-items: center; gap: 0.45rem; margin-top: 1rem; font-size: 0.85rem; }
+    .login-links a { color: #3b82f6; text-decoration: none; cursor: pointer; }
+    .login-links a:hover { text-decoration: underline; }
 
     /* ---- Header ---- */
     header { background: #1e293b; color: white; padding: 0.875rem 1.5rem; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 10; }
@@ -401,8 +405,15 @@
 <div id="login-view">
   <h1>Fort Simpson Kennels</h1>
   <p>Schedule &amp; Kennel Dashboard</p>
-  <input type="email" id="email-input" placeholder="your@email.com" autocomplete="email" />
-  <button id="magic-link-btn">Send Magic Link</button>
+  <form id="login-form" autocomplete="on">
+    <input type="email" id="email-input" placeholder="your@email.com" autocomplete="username" />
+    <input type="password" id="password-input" placeholder="Password" autocomplete="current-password" />
+    <button type="submit" id="signin-btn">Sign in</button>
+  </form>
+  <div class="login-links">
+    <a id="forgot-pw-link">Forgot password?</a>
+    <a id="magic-link-btn">Email me a sign-in link instead</a>
+  </div>
   <div id="login-msg"></div>
 </div>
 
@@ -436,6 +447,7 @@
     <button class="more-btn" id="more-users" onclick="switchTab('users')">👤 Users</button>
     <button class="more-btn" id="more-blockkennel" onclick="toggleMoreMenu();openAddKennelBlock()">🚧 Block off a kennel</button>
     <button class="more-btn" id="more-backup" onclick="toggleMoreMenu();downloadBackup(this)">⬇ Backup data</button>
+    <button class="more-btn" id="more-password" onclick="toggleMoreMenu();openChangePassword()">🔑 Change password</button>
   </div>
 
   <!-- SCHEDULE VIEW -->
@@ -824,7 +836,20 @@ async function logAccess(event) {
   catch (e) { /* not worth bothering the user about */ }
 }
 
+// A password-reset email link lands here with #...type=recovery in the address.
+// Read it now, before the Supabase client tidies the address bar, so the
+// "Set a new password" box can open once the dashboard has loaded.
+let _pwRecovery = /type=recovery/.test(window.location.hash || '');
+// An expired or already-used email link comes back with an error in the address.
+(function showAuthLinkError(){
+  const m = /error_description=([^&]+)/.exec(window.location.hash || '');
+  if (!m) return;
+  const msg = document.getElementById('login-msg');
+  if (msg) { msg.style.color = '#ef4444'; msg.textContent = decodeURIComponent(m[1].replace(/\+/g, ' ')) + ' — please request a new link.'; }
+})();
+
 db.auth.onAuthStateChange(async (_event, session) => {
+  if (_event === 'PASSWORD_RECOVERY') _pwRecovery = true;
   if (session) {
     _userEmail = ((session.user && session.user.email) || '').toLowerCase();
     let role = null;
@@ -841,31 +866,87 @@ db.auth.onAuthStateChange(async (_event, session) => {
     _userRole = role;
     applyAccess();
     $login.style.display = 'none'; $dash.style.display = 'block';
-    // 'signed_in' = a fresh magic-link login. Anything else that reaches here is
+    // 'signed_in' = a fresh login (password or emailed link). Anything else that reaches here is
     // the dashboard being opened on an existing session. TOKEN_REFRESHED fires on
     // a timer in an already-open tab, so it isn't a visit.
     if (_event === 'SIGNED_IN')            logAccess('signed_in');
     else if (_event !== 'TOKEN_REFRESHED') logAccess('opened');
     loadAll();
+    if (_pwRecovery) { _pwRecovery = false; openChangePassword(true); }
   } else {
     $login.style.display = 'flex'; $dash.style.display = 'none';
   }
 });
 
-document.getElementById('magic-link-btn').addEventListener('click', async () => {
-  const email = document.getElementById('email-input').value.trim();
-  const btn   = document.getElementById('magic-link-btn');
-  const msg   = document.getElementById('login-msg');
-  if (!email) { msg.style.color = '#ef4444'; msg.textContent = 'Please enter your email.'; return; }
-  btn.disabled = true; btn.textContent = 'Sending…';
-  const { error } = await db.auth.signInWithOtp({
-    email,
-    options: { emailRedirectTo: window.location.origin + window.location.pathname }
-  });
-  if (error) { msg.style.color = '#ef4444'; msg.textContent = error.message; }
-  else        { msg.style.color = '#16a34a'; msg.textContent = '✓ Check your email for the magic link!'; }
-  btn.disabled = false; btn.textContent = 'Send Magic Link';
+function loginMsg(text, ok) {
+  const msg = document.getElementById('login-msg');
+  msg.style.color = ok ? '#16a34a' : '#ef4444';
+  msg.textContent = text;
+}
+function loginEmail() { return document.getElementById('email-input').value.trim(); }
+// Where emailed links (sign-in and password reset) send people back to.
+function authRedirectUrl() { return window.location.origin + window.location.pathname; }
+
+// Email + password sign-in (the normal way in)
+document.getElementById('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const email = loginEmail();
+  const password = document.getElementById('password-input').value;
+  const btn = document.getElementById('signin-btn');
+  if (!email || !password) { loginMsg('Please enter your email and password.'); return; }
+  btn.disabled = true; btn.textContent = 'Signing in…'; loginMsg('', true);
+  const { error } = await db.auth.signInWithPassword({ email, password });
+  btn.disabled = false; btn.textContent = 'Sign in';
+  if (error) {
+    loginMsg(/invalid login credentials/i.test(error.message)
+      ? 'Email or password is incorrect. Use "Forgot password?" to set a new one.'
+      : error.message);
+  } else {
+    document.getElementById('password-input').value = '';
+  }
 });
+
+// Backup way in: an emailed one-time sign-in link (kept during the changeover)
+document.getElementById('magic-link-btn').addEventListener('click', async () => {
+  const email = loginEmail();
+  if (!email) { loginMsg('Enter your email first, then click this link.'); return; }
+  loginMsg('Sending…', true);
+  const { error } = await db.auth.signInWithOtp({ email, options: { emailRedirectTo: authRedirectUrl() } });
+  if (error) loginMsg(error.message);
+  else loginMsg('✓ Check your email for the sign-in link.', true);
+});
+
+// Forgot password: emails a link that brings you back here to set a new one
+document.getElementById('forgot-pw-link').addEventListener('click', async () => {
+  const email = loginEmail();
+  if (!email) { loginMsg('Enter your email first, then click "Forgot password?".'); return; }
+  loginMsg('Sending…', true);
+  const { error } = await db.auth.resetPasswordForEmail(email, { redirectTo: authRedirectUrl() });
+  if (error) loginMsg(error.message);
+  else loginMsg('✓ If that email has access, a password reset link is on its way.', true);
+});
+
+// Set or change your own password. fromReset = opened by a password-reset link.
+function openChangePassword(fromReset) {
+  const intro = fromReset
+    ? '<p style="margin-bottom:1rem;color:#334155">Choose a new password for <b>' + escHtmlPw(_userEmail) + '</b>.</p>'
+    : '<p style="margin-bottom:1rem;color:#334155">Signed in as <b>' + escHtmlPw(_userEmail) + '</b>. The new password works for both the Kennel and Salon apps.</p>';
+  openModal(fromReset ? 'Set a new password' : 'Change password',
+    intro +
+    '<div class="form-field"><label>New password</label><input type="password" id="pw-new" autocomplete="new-password" placeholder="At least 8 characters"></div>' +
+    '<div class="form-field"><label>Type it again</label><input type="password" id="pw-new2" autocomplete="new-password"></div>',
+    async () => {
+      const p1 = document.getElementById('pw-new').value;
+      const p2 = document.getElementById('pw-new2').value;
+      if (p1.length < 8) { showToast('Use at least 8 characters.', 'error'); return; }
+      if (p1 !== p2)     { showToast("The two passwords don't match.", 'error'); return; }
+      const { error } = await db.auth.updateUser({ password: p1 });
+      if (error) { showToast('Could not change password: ' + error.message, 'error'); return; }
+      closeModal();
+      showToast('Password saved. Use it next time you sign in.', 'success');
+    }, 'Save password');
+}
+function escHtmlPw(t) { return String(t || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 document.getElementById('logout-btn').addEventListener('click', () => db.auth.signOut());
 
@@ -7024,7 +7105,7 @@ async function openAddUser(){
   const admin = confirm('Give this user FULL admin access?\n\nOK = Admin (sees and manages everything)\nCancel = Limited (Overview, Invoices, Shopping, Customers, Dogs, Reports)');
   const { error } = await db.from('app_users').upsert({ email, role: admin ? 'admin' : 'limited' }, { onConflict: 'email' });
   if (error){ showToast('Could not add user: '+error.message, 'error'); return; }
-  showToast('User added — they can now sign in with their email.', 'success');
+  showToast('User added. They sign in with "Email me a sign-in link", then set a password from More ▾ → Change password.', 'success');
   renderUsers();
 }
 
