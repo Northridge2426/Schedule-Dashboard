@@ -29,6 +29,10 @@
     header h1 { font-size: 1rem; font-weight: 600; }
     #logout-btn { background: none; border: 1px solid #475569; color: #94a3b8; padding: 0.3rem 0.75rem; border-radius: 6px; cursor: pointer; font-size: 0.8rem; }
     #logout-btn:hover { background: #334155; color: white; }
+    .app-switch { display: inline-flex; border: 1px solid #475569; border-radius: 999px; overflow: hidden; margin-left: 1rem; vertical-align: middle; }
+    .app-switch a { padding: 0.25rem 0.8rem; font-size: 0.8rem; color: #94a3b8; text-decoration: none; }
+    .app-switch a.on { background: #f1f5f9; color: #1e293b; font-weight: 600; }
+    .app-switch a:not(.on):hover { background: #334155; color: white; }
 
     /* ---- Layout ---- */
     main { max-width: 1140px; margin: 0 auto; padding: 1.25rem; display: grid; gap: 1.25rem; grid-template-columns: 1fr; }
@@ -422,7 +426,12 @@
      ====================================================== -->
 <div id="dashboard-view" style="display:none">
   <header>
-    <h1>Fort Simpson Kennels</h1>
+    <div style="display:flex;align-items:center">
+      <h1>Fort Simpson Kennels</h1>
+      <span class="app-switch" id="app-switch" style="display:none">
+        <a class="on">🐾 Kennel</a><a href="salon/" title="Switch to the salon software">✂ Salon</a>
+      </span>
+    </div>
     <div style="display:flex;align-items:center;gap:1rem">
       <span id="today-chip"></span>
       <button id="logout-btn">Sign out</button>
@@ -852,11 +861,27 @@ db.auth.onAuthStateChange(async (_event, session) => {
   if (_event === 'PASSWORD_RECOVERY') _pwRecovery = true;
   if (session) {
     _userEmail = ((session.user && session.user.email) || '').toLowerCase();
-    let role = null;
+    // One sign-in covers both apps. Kennel access comes from public.app_users,
+    // salon access from salon.app_users (each person only ever sees their own row
+    // or nothing, so these lookups can't leak the other app's list).
+    let role = null, salonRole = null;
     try {
       const { data } = await db.from('app_users').select('role').eq('email', _userEmail).maybeSingle();
       role = data ? data.role : null;
     } catch (e) { role = null; }
+    try {
+      const { data } = await db.schema('salon').from('app_users').select('role').eq('email', _userEmail).maybeSingle();
+      salonRole = data ? data.role : null;
+    } catch (e) { salonRole = null; }
+    let goSalon = false;
+    try { goSalon = localStorage.getItem('fsk_after_login') === 'salon'; localStorage.removeItem('fsk_after_login'); } catch (e) {}
+    if (salonRole && (!role || (goSalon && _event === 'SIGNED_IN'))) {
+      // Salon-only people (or someone who asked for a link from the salon screen)
+      // go straight to the salon. A password-reset link opens its set-password box there.
+      window.location.replace('salon/' + (_pwRecovery ? '#/set-password' : ''));
+      return;
+    }
+    document.getElementById('app-switch').style.display = salonRole ? '' : 'none';
     if (!role) {
       await db.auth.signOut();
       const msg = document.getElementById('login-msg');
