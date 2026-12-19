@@ -323,6 +323,40 @@
     .bk-tentative-box { background: repeating-linear-gradient(45deg, #f8fafc 0 6px, #eef2f7 6px 12px); border: 1px dashed #94a3b8; border-radius: 6px; padding: 0.45rem 0.7rem; margin-bottom: 0.75rem; }
     .bk-tentative-box .form-check { margin: 0; }
     .kc-cell-shared { display: inline-block; font-size: 0.55rem; margin-left: 2px; vertical-align: super; }
+    /* Changeover day: one stay going OUT (left half) and the next coming IN (right half) */
+    .kc-table { -webkit-user-select: none; user-select: none; }
+    .kc-cell { -webkit-touch-callout: none; }
+    .kc-cell.kc-split-cell { padding: 0; position: relative; background: #ffffff; }
+    .kc-split { display: flex; align-items: stretch; min-height: 32px; height: 100%; }
+    .kc-half { flex: 1 1 50%; min-width: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 0.1rem 0.05rem; overflow: hidden; font-size: 0.6rem; line-height: 1.1; cursor: pointer; }
+    .kc-half + .kc-half { border-left: 1px dashed #64748b; }
+    .kc-half:hover { filter: brightness(0.94); }
+    .kc-half-name { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .kc-half-time { font-size: 0.5rem; font-weight: 700; opacity: 0.85; white-space: nowrap; }
+    .kc-half.kc-active    { background: #fef9c3; color: #92400e; }
+    .kc-half.kc-pending   { background: #dcfce7; color: #15803d; }
+    .kc-half.kc-completed { background: #f1f5f9; color: #64748b; }
+    .kc-half.kc-checkout  { background: #dbeafe; color: #1d4ed8; }
+    .kc-half.kc-tentative { background-image: repeating-linear-gradient(45deg, rgba(100,116,139,0.28) 0 2px, transparent 2px 8px); }
+    .kc-half.kc-half-add  { background: #ffffff; color: #cbd5e1; font-size: 0.8rem; }
+    .kc-half.kc-half-add:hover { background: #f1f5f9; color: #64748b; }
+    .kc-half.kc-half-blank { cursor: default; background: #ffffff; }
+    .kc-half.kc-half-blank:hover { filter: none; }
+    /* Broom sits on the line between the two halves */
+    .kc-cell.kc-split-cell.kc-clean-marker::after,
+    .kc-cell.kc-split-cell.kc-clean-done-marker::after { left: 50%; right: auto; top: 50%; transform: translate(-50%, -50%); background: #ffffff; border-radius: 50%; padding: 1px 2px; box-shadow: 0 0 0 1px #fbbf24; z-index: 1; pointer-events: none; }
+    /* Drag to move / drop on a booking to swap */
+    .kc-drag-src { opacity: 0.45; }
+    .kc-drop-ok  { outline: 2px solid #16a34a !important; outline-offset: -2px; }
+    .kc-drop-bad { outline: 2px solid #dc2626 !important; outline-offset: -2px; background-color: #fee2e2 !important; }
+    .kc-dragging, .kc-dragging * { cursor: grabbing !important; }
+    .kc-drag-ghost { position: fixed; z-index: 80; pointer-events: none; background: #1e293b; color: #fff; font-size: 0.75rem; font-weight: 600; padding: 0.3rem 0.55rem; border-radius: 7px; box-shadow: 0 6px 18px rgba(0,0,0,0.3); white-space: nowrap; transform: translate(14px, 14px); }
+    .kc-drop-confirm { position: fixed; inset: 0; z-index: 75; background: rgba(15,23,42,0.45); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+    .kc-drop-box { background: #fff; border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,0.3); width: 100%; max-width: 420px; padding: 1.1rem 1.25rem; }
+    .kc-drop-box h3 { margin: 0 0 0.6rem; font-size: 1rem; color: #1e293b; }
+    .kc-drop-line { font-size: 0.875rem; color: #334155; margin: 0.25rem 0; }
+    .kc-drop-warn { background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; border-radius: 7px; padding: 0.45rem 0.6rem; font-size: 0.8rem; margin-top: 0.6rem; }
+    .kc-drop-btns { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
 
     /* ---- Form elements (in modal) ---- */
     .form-field { margin-bottom: 1rem; }
@@ -780,6 +814,7 @@
         <span class="kc-legend-item"><span class="kc-legend-swatch" style="background:repeating-linear-gradient(45deg,#f1f5f9 0 4px,#e2e8f0 4px 8px)"></span>Blocked</span>
         <span class="kc-legend-item"><span class="kc-legend-swatch" style="background:#bbf7d0;border:1px solid #86efac"></span>✓ Cleaned</span>
         <span class="kc-legend-item">🧹 Cleaning due</span>
+        <span class="kc-legend-item">✋ Drag to move · drop on a booking to swap</span>
       </div>
       <button class="kc-close" onclick="closeKennelCalendar()" aria-label="Close">×</button>
     </div>
@@ -1278,6 +1313,22 @@ async function autoScheduleCleanings() {
       .forEach(b => { if (!best || b.check_in_date < best) best = b.check_in_date; });
     return best;
   };
+  // Same stay = the booking itself, its group-mates, or another leg of a transfer.
+  const sameStay = (x, lb) => x.id === lb.id ||
+    (!!lb.booking_group_id  && x.booking_group_id  === lb.booking_group_id) ||
+    (!!lb.transfer_group_id && x.transfer_group_id === lb.transfer_group_id) ||
+    (!!lb.dog_id && x.dog_id === lb.dog_id);
+  // Next check-in once an anchored stay ends — looking from the CHECKOUT DAY
+  // itself, so a same-day changeover (one dog out, a different one in that
+  // evening) counts and the clean lands between them, on that day.
+  const nextCheckinForStay = (k, lb) => {
+    let best = null;
+    _bookings.filter(b => !sameStay(b, lb) && spacesOverlap(b.kennel_number, k) && b.check_in_date &&
+        (b.status === 'pending' ? b.check_in_date >= lb.check_out_date
+         : b.status === 'active' ? b.check_in_date === lb.check_out_date : false))
+      .forEach(b => { if (!best || b.check_in_date < best) best = b.check_in_date; });
+    return best;
+  };
 
   // ── Transfer repair pre-pass ──────────────────────────────────────
   // A cleaning sitting on a kennel its booking has left is normally a booking
@@ -1440,17 +1491,20 @@ async function autoScheduleCleanings() {
     // should have happened before that dog moved in, so it's overdue now — not
     // something to schedule for after the new dog leaves.
     const vacated = (lb && lb.check_out_date) ? lb.check_out_date : (c.scheduled_date || null);
+    // (A different dog checking in ON the day this stay left counts too — the
+    // same-day changeover — but not the stay itself, its group-mates or transfer legs.)
     const occupant = vacated ? _bookings.find(x =>
       x.status === 'active' &&
       spacesOverlap(x.kennel_number, c.kennel_number) &&
-      x.check_in_date && x.check_in_date > vacated) : null;
+      x.check_in_date &&
+      (x.check_in_date > vacated || (lb && x.check_in_date === vacated && !sameStay(x, lb)))) : null;
     let earliest, deadline, checkoutDay = null;
     if (anchored) {
       checkoutDay = lb.check_out_date;
       let d = addDays(lb.check_out_date, 1);
       while (getKennelBlocksOn(c.kennel_number, d).length) d = addDays(d, 1);
       earliest = d;
-      deadline = nextCheckinOnOrAfter(c.kennel_number, addDays(lb.check_out_date, 1));
+      deadline = nextCheckinForStay(c.kennel_number, lb);
     } else {
       earliest = earliestFree[c.kennel_number] || td;
       if (earliest < td) earliest = td;
@@ -3047,11 +3101,15 @@ function mbDogKennelRow(b) {
 }
 
 // datesOverlap: [aIn, aOut] vs [bIn, bOut] — inclusive comparison on dates only.
-// Touching at the boundary (a.out === b.in) is treated as a conflict because the
-// kennel is still occupied on the checkout day.
+// A same-day changeover is NOT a clash: one stay checking out on the day another
+// checks in (a.out === b.in, with a starting earlier) shares the day — out in the
+// afternoon, in that evening. Two stays starting on the same day still clash.
 function datesOverlap(aIn, aOut, bIn, bOut) {
   if (!aIn || !aOut || !bIn || !bOut) return false;
-  return aIn <= bOut && aOut >= bIn;
+  if (!(aIn <= bOut && aOut >= bIn)) return false;
+  if (aOut === bIn && aIn < bIn) return false;   // a leaves the day b arrives
+  if (bOut === aIn && bIn < aIn) return false;   // b leaves the day a arrives
+  return true;
 }
 
 // planBookingMoves — given the desired per-dog kennel edits and the new date range,
@@ -4931,7 +4989,35 @@ function renderKennelCalendar() {
       if (isCatSpace(k)) cls += ' kc-cat-col';
       let label = '';
       let attrs = '';
-      if (b) {
+      // Changeover / checkout day: stays leaving today go in the left half, stays
+      // arriving today in the right half (a "+" to book one if nobody is coming).
+      // Only when nobody is staying straight through the day in this kennel.
+      const leaving  = bArr ? bArr.filter(bk => bk.check_out_date === ds && bk.check_in_date < ds) : [];
+      const arriving = bArr ? bArr.filter(bk => bk.check_in_date === ds) : [];
+      const isSplit  = leaving.length > 0 && leaving.length + arriving.length === bArr.length;
+      if (b && isSplit) {
+        cls += ' kc-split-cell';
+        const halfCls = (bk, side) => bk.status === 'active' ? (side === 'out' ? 'kc-checkout' : 'kc-active')
+          : bk.status === 'pending' ? 'kc-pending' : bk.status === 'completed' ? 'kc-completed' : '';
+        const halfHTML = (arr, side) => {
+          const lead  = arr[0];
+          const names = arr.map(bk => bk.dog_name).join('+');
+          const t     = side === 'out' ? lead.check_out_time : lead.check_in_time;
+          const tent  = arr.some(isTentative);
+          const title = `${kLabel(k)} — ${side === 'out' ? 'checking out' : 'checking in'}: ` +
+            arr.map(bk => `${bk.dog_name} (${isTentative(bk) ? 'tentative' : bk.status})`).join(', ');
+          return `<div class="kc-half ${halfCls(lead, side)}${tent ? ' kc-tentative' : ''}" data-booking="${lead.id}" title="${title.replace(/"/g, '&quot;')}">` +
+            `<span class="kc-half-name">${names}</span>` +
+            `<span class="kc-half-time">${side === 'out' ? 'OUT' : 'IN'}${t ? ' ' + fmtTime(t).replace(':00', '') : ''}</span></div>`;
+        };
+        let right;
+        if (arriving.length) right = halfHTML(arriving, 'in');
+        else if (ds >= today && !getKennelBlocksOn(k, ds).length)
+          right = `<div class="kc-half kc-half-add" data-add-kennel="${k}" data-add-date="${ds}" title="${kLabel(k)} — book a check-in on ${fmtDate(ds)}">+</div>`;
+        else right = `<div class="kc-half kc-half-blank"></div>`;
+        label = `<div class="kc-split">${halfHTML(leaving, 'out')}${right}</div>`;
+        attrs = '';
+      } else if (b) {
         const isCheckoutDay = (b.check_out_date === ds);
         const statusCls = b.status === 'active'
           ? (isCheckoutDay ? 'kc-checkout' : 'kc-active')
@@ -5004,7 +5090,7 @@ function renderKennelCalendar() {
         // marker open the cleaning editor (and show a pointer cursor).
         if (!b && bCanc) attrs += ` data-cleaning="${c.id}" style="cursor:pointer"`;
       }
-      html += `<td class="${cls}" ${attrs}>${label}</td>`;
+      html += `<td class="${cls}" data-k="${k}" data-d="${ds}" ${attrs}>${label}</td>`;
     }
     html += '</tr>';
   }
@@ -5013,13 +5099,16 @@ function renderKennelCalendar() {
   const wrap = document.getElementById('kc-table-wrap');
   wrap.innerHTML = html;
 
-  // Wire up clicks
+  // Wire up clicks. On a split changeover cell each half carries its own
+  // booking (or the "+" to add one), so read from the half that was clicked.
   wrap.querySelectorAll('.kc-cell').forEach(cell => {
-    cell.addEventListener('click', () => {
-      const bId = cell.getAttribute('data-booking');
-      const addK = cell.getAttribute('data-add-kennel');
-      const blockedK = cell.getAttribute('data-blocked');
-      const cleaningId = cell.getAttribute('data-cleaning');
+    cell.addEventListener('click', (ev) => {
+      if (_kcSuppressClick) return;           // the pointer-up that ended a drag
+      const src = (ev.target && ev.target.closest && ev.target.closest('.kc-half')) || cell;
+      const bId = src.getAttribute('data-booking');
+      const addK = src.getAttribute('data-add-kennel');
+      const blockedK = src.getAttribute('data-blocked');
+      const cleaningId = src.getAttribute('data-cleaning');
       if (bId) {
         const b = _bookings.find(x => x.id === bId);
         if (b) { closeKennelCalendar(); openBookingChooser(b.id); }
@@ -5027,7 +5116,7 @@ function renderKennelCalendar() {
         closeKennelCalendar();
         openCleaningEditor(cleaningId);
       } else if (addK) {
-        const ds = cell.getAttribute('data-add-date');
+        const ds = src.getAttribute('data-add-date');
         closeKennelCalendar();
         openAddBooking(parseInt(addK), ds);
       } else if (blockedK) {
@@ -5037,9 +5126,326 @@ function renderKennelCalendar() {
       }
     });
   });
+  kcWireDrag(wrap);
   // (Scrolling to "today" is handled by openKennelCalendar/kcGoToday, not here --
   // this function also runs on every scroll-triggered range extension, and
   // re-snapping to today on every extend would fight the user's scrolling.)
+}
+
+// ============================================================
+// KENNEL CALENDAR — DRAG TO MOVE / DROP ON A BOOKING TO SWAP
+// Drag a booking to an empty cell: it moves to that kennel, and its dates shift
+// by the number of rows (days) dragged. Drop it on another booking: the two swap
+// kennels and keep their dates. Only the dogs in the grabbed kennel move — group-
+// mates in other kennels stay put. Mouse: just drag. Touch: press and hold ~⅓ s,
+// then drag (a quick swipe still scrolls). A confirm popup shows before saving.
+// ============================================================
+let _kcDrag = null;           // in-progress drag state (see kcWireDrag)
+let _kcSuppressClick = false; // swallow the click that follows a drop
+const KC_HOLD_MS = 330;
+
+function kcAddDays(ds, n) {
+  const d = new Date(ds + 'T12:00:00'); d.setDate(d.getDate() + n); return kcDateStr(d);
+}
+function kcDaysBetween(a, b) {
+  return Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000);
+}
+
+// The bookings that move together when one is grabbed: the booking plus any live
+// group-mates in the SAME kennel (dogs sharing it). Group-mates elsewhere stay.
+function kcUnitFor(bookingId) {
+  const b = (_bookings || []).find(x => x.id === bookingId);
+  if (!b || b.status === 'cancelled') return null;
+  const live = x => x.status !== 'cancelled';
+  const members = b.booking_group_id
+    ? _bookings.filter(x => live(x) && x.booking_group_id === b.booking_group_id && x.kennel_number === b.kennel_number)
+    : [b];
+  const elsewhere = b.booking_group_id
+    ? _bookings.filter(x => live(x) && x.booking_group_id === b.booking_group_id && x.kennel_number !== b.kennel_number)
+    : [];
+  return {
+    lead: b, members, ids: members.map(m => m.id), kennel: parseInt(b.kennel_number, 10),
+    names: members.map(m => m.dog_name).join(' + '), elsewhere,
+  };
+}
+
+// Works out what a drop would do. Returns null (nothing under the pointer),
+// { noop: true }, { ok: false, reason }, or { ok: true, kind: 'move'|'swap', … }.
+function kcPlanDrop(drag, target) {
+  if (!target) return null;
+  const u  = drag.unit;
+  const tk = parseInt(target.k, 10);
+  const today = todayStr();
+  const bad = reason => ({ ok: false, reason });
+  const isWholeSide = n => n === CAT_SIDE_LEFT || n === CAT_SIDE_RIGHT;
+  const unitRefusal = (x) => {
+    if (x.members.some(m => m.status === 'completed')) return `${x.names}: completed bookings can't be moved.`;
+    if (x.members.some(m => m.status === 'cancelled')) return `${x.names}: cancelled bookings can't be moved.`;
+    if (isWholeSide(x.kennel)) return `${x.names} is booked on a whole side of the cat condo — change it in Manage Booking.`;
+    if (x.members.some(m => !m.check_in_date || !m.check_out_date)) return `${x.names} has no dates set.`;
+    return null;
+  };
+  const speciesClash = (fromK, toK) => isCatSpace(fromK) !== isCatSpace(toK)
+    ? (isCatSpace(fromK) ? "Cats can't go in a dog kennel." : "Dogs can't go in a cat condo.") : null;
+  const conflictText = (list) => list.slice(0, 3).map(x => `${x.dog_name} (${fmtDate(x.check_in_date)}–${fmtDate(x.check_out_date)})`).join(', ');
+  const blockWarn = (k, members) => {
+    for (const m of members) {
+      for (let d = m.check_in_date; d <= m.check_out_date; d = kcAddDays(d, 1)) {
+        const bl = getKennelBlocksOn(k, d);
+        if (bl.length) return `${kLabel(k)} is blocked on ${fmtDate(d)} (${bl[0].reason || 'blocked'}).`;
+      }
+    }
+    return null;
+  };
+  const checkedInWarn = (x, toK) => x.members.some(m => m.status === 'active' || m.transfer_group_id)
+    ? `${x.names} ${x.members.some(m => m.status === 'active') ? 'is already checked in' : 'has a transferred stay'} — this moves the whole stay to ${kLabel(toK)}. For a move part-way through a stay, use ⇄ Transfer Kennel instead.`
+    : null;
+
+  const r1 = unitRefusal(u); if (r1) return bad(r1);
+
+  // Dropped on another booking → swap kennels, dates unchanged.
+  let tu = target.bookingId ? kcUnitFor(target.bookingId) : null;
+  if (tu && tu.ids.some(id => u.ids.includes(id))) tu = null; // dropped on itself
+  if (tu) {
+    const r2 = unitRefusal(tu); if (r2) return bad(r2);
+    if (tu.kennel === u.kennel) return bad(`${u.names} and ${tu.names} are already in the same kennel.`);
+    const sc = speciesClash(u.kennel, tu.kennel); if (sc) return bad(sc);
+    const skip = [...u.ids, ...tu.ids];
+    for (const m of u.members) {
+      const cl = spaceConflicts(tu.kennel, m.check_in_date, m.check_out_date, skip);
+      if (cl.length) return bad(`Can't swap — ${u.names} would clash with ${conflictText(cl)} in ${kLabel(tu.kennel)}.`);
+    }
+    for (const m of tu.members) {
+      const cl = spaceConflicts(u.kennel, m.check_in_date, m.check_out_date, skip);
+      if (cl.length) return bad(`Can't swap — ${tu.names} would clash with ${conflictText(cl)} in ${kLabel(u.kennel)}.`);
+    }
+    const warnings = [checkedInWarn(u, tu.kennel), checkedInWarn(tu, u.kennel),
+      blockWarn(tu.kennel, u.members), blockWarn(u.kennel, tu.members)];
+    if (u.elsewhere.length)  warnings.push(`${u.names}'s group-mates (${u.elsewhere.map(x => x.dog_name).join(', ')}) stay where they are.`);
+    if (tu.elsewhere.length) warnings.push(`${tu.names}'s group-mates (${tu.elsewhere.map(x => x.dog_name).join(', ')}) stay where they are.`);
+    return { ok: true, kind: 'swap', a: u, b: tu, warnings: warnings.filter(Boolean), targetBookingId: target.bookingId };
+  }
+
+  // Dropped on an empty spot (or its own cells) → move; dates shift by rows dragged.
+  let delta = kcDaysBetween(drag.srcD, target.d);
+  const locked = u.members.some(m => m.status === 'active' || m.transfer_group_id);
+  const warnings = [];
+  if (locked && delta !== 0) {
+    if (tk === u.kennel) return bad(`${u.names} is already checked in — its dates can't be dragged. Use Manage Booking or ⇄ Transfer Kennel.`);
+    delta = 0;
+    warnings.push(`Dates stay the same — ${u.names} is already checked in, so only the kennel changes.`);
+  }
+  if (tk === u.kennel && delta === 0) return { noop: true };
+  const sc = speciesClash(u.kennel, tk); if (sc) return bad(sc);
+  if (delta !== 0 && u.elsewhere.length)
+    return bad(`${u.names} is booked together with ${u.elsewhere.map(x => `${x.dog_name} (${kLabel(x.kennel_number)})`).join(', ')}. Change the dates in Manage Booking so the whole booking moves; dragging sideways still changes the kennel.`);
+  const moved = u.members.map(m => ({ m, inD: kcAddDays(m.check_in_date, delta), outD: kcAddDays(m.check_out_date, delta) }));
+  if (delta !== 0 && moved.some(x => x.inD < today)) return bad("Can't move a booking into the past.");
+  for (const x of moved) {
+    const cl = spaceConflicts(tk, x.inD, x.outD, u.ids);
+    if (cl.length) return bad(`${kLabel(tk)} is taken — clashes with ${conflictText(cl)}.`);
+  }
+  if (tk !== u.kennel) { const w = checkedInWarn(u, tk); if (w) warnings.push(w); }
+  const bw = blockWarn(tk, moved.map(x => ({ check_in_date: x.inD, check_out_date: x.outD }))); if (bw) warnings.push(bw);
+  if (u.elsewhere.length && tk !== u.kennel) warnings.push(`Group-mates (${u.elsewhere.map(x => x.dog_name).join(', ')}) stay where they are.`);
+  return { ok: true, kind: 'move', unit: u, toK: tk, delta, moved, warnings };
+}
+
+function kcConfirmDrop(plan) {
+  return new Promise(resolve => {
+    const box = document.createElement('div');
+    box.className = 'kc-drop-confirm';
+    const esc = t => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    let title, lines = [], btn;
+    if (plan.kind === 'swap') {
+      title = 'Swap these bookings?'; btn = 'Swap';
+      lines.push(`${esc(plan.a.names)}: ${kLabel(plan.a.kennel)} → ${kLabel(plan.b.kennel)}`);
+      lines.push(`${esc(plan.b.names)}: ${kLabel(plan.b.kennel)} → ${kLabel(plan.a.kennel)}`);
+      lines.push('<span style="color:#64748b">Dates stay the same.</span>');
+    } else {
+      title = 'Move this booking?'; btn = 'Move';
+      const lead = plan.moved[0];
+      if (plan.toK !== plan.unit.kennel) lines.push(`${esc(plan.unit.names)}: ${kLabel(plan.unit.kennel)} → ${kLabel(plan.toK)}`);
+      else lines.push(`${esc(plan.unit.names)} stays in ${kLabel(plan.toK)}`);
+      if (plan.delta !== 0) lines.push(`${fmtDate(lead.m.check_in_date)} – ${fmtDate(lead.m.check_out_date)} → <b>${fmtDate(lead.inD)} – ${fmtDate(lead.outD)}</b>`);
+      else lines.push(`<span style="color:#64748b">Dates stay the same (${fmtDate(lead.m.check_in_date)} – ${fmtDate(lead.m.check_out_date)}).</span>`);
+    }
+    box.innerHTML = `<div class="kc-drop-box" role="dialog" aria-modal="true">
+      <h3>${title}</h3>
+      ${lines.map(l => `<div class="kc-drop-line">${l}</div>`).join('')}
+      ${plan.warnings.length ? `<div class="kc-drop-warn">${plan.warnings.map(esc).join('<br>')}</div>` : ''}
+      <div class="kc-drop-btns">
+        <button class="btn" data-act="cancel">Cancel</button>
+        <button class="btn btn-primary" data-act="ok">${btn}</button>
+      </div></div>`;
+    const done = v => { document.removeEventListener('keydown', onKey, true); box.remove(); resolve(v); };
+    const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } };
+    box.addEventListener('click', e => {
+      if (e.target === box) return done(false);
+      const act = e.target.closest && e.target.closest('[data-act]');
+      if (act) done(act.getAttribute('data-act') === 'ok');
+    });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(box);
+    const okBtn = box.querySelector('[data-act="ok"]'); if (okBtn) okBtn.focus();
+  });
+}
+
+async function kcApplyDrop(plan) {
+  const now = new Date().toISOString();
+  try {
+    if (plan.kind === 'swap') {
+      const { error: e1 } = await db.from('bookings').update({ kennel_number: plan.b.kennel, updated_at: now }).in('id', plan.a.ids);
+      if (e1) throw e1;
+      const { error: e2 } = await db.from('bookings').update({ kennel_number: plan.a.kennel, updated_at: now }).in('id', plan.b.ids);
+      if (e2) throw e2;
+    } else {
+      for (const x of plan.moved) {
+        const upd = { kennel_number: plan.toK, updated_at: now };
+        if (plan.delta !== 0) { upd.check_in_date = x.inD; upd.check_out_date = x.outD; }
+        const { error } = await db.from('bookings').update(upd).eq('id', x.m.id);
+        if (error) throw error;
+      }
+    }
+    showToast(plan.kind === 'swap' ? 'Bookings swapped' : 'Booking moved');
+  } catch (err) {
+    showToast('Could not save: ' + (err.message || err), 'error');
+  }
+  // Reload so cleanings follow their bookings, then redraw where the user was.
+  const wrap = document.getElementById('kc-table-wrap');
+  const top = wrap ? wrap.scrollTop : 0;
+  await loadAll();
+  if (document.getElementById('kc-overlay').classList.contains('open')) {
+    renderKennelCalendar();
+    if (wrap) wrap.scrollTop = top;
+  }
+}
+
+function kcClearDropMark() {
+  document.querySelectorAll('#kc-table-wrap .kc-drop-ok, #kc-table-wrap .kc-drop-bad')
+    .forEach(el => el.classList.remove('kc-drop-ok', 'kc-drop-bad'));
+}
+
+function kcEndDrag() {
+  const d = _kcDrag; _kcDrag = null;
+  if (!d) return;
+  clearTimeout(d.holdTimer);
+  if (d.scrollTimer) clearInterval(d.scrollTimer);
+  if (d.ghost) d.ghost.remove();
+  kcClearDropMark();
+  const wrap = document.getElementById('kc-table-wrap');
+  if (wrap) {
+    wrap.classList.remove('kc-dragging');
+    wrap.querySelectorAll('.kc-drag-src').forEach(el => el.classList.remove('kc-drag-src'));
+  }
+}
+
+function kcStartDrag() {
+  const d = _kcDrag; if (!d || d.active) return;
+  d.active = true;
+  const wrap = document.getElementById('kc-table-wrap');
+  wrap.classList.add('kc-dragging');
+  wrap.querySelectorAll('[data-booking]').forEach(el => {
+    if (d.unit.ids.includes(el.getAttribute('data-booking'))) el.classList.add('kc-drag-src');
+  });
+  const g = document.createElement('div');
+  g.className = 'kc-drag-ghost';
+  g.textContent = `✋ ${d.unit.names}`;
+  g.style.left = d.x + 'px'; g.style.top = d.y + 'px';
+  document.body.appendChild(g);
+  d.ghost = g;
+  if (d.type !== 'mouse' && navigator.vibrate) { try { navigator.vibrate(15); } catch (e) {} }
+  // Auto-scroll when the pointer nears the top/bottom of the calendar.
+  d.scrollTimer = setInterval(() => {
+    if (!_kcDrag || !_kcDrag.active) return;
+    const r = wrap.getBoundingClientRect();
+    const edge = 48;
+    let dy = 0;
+    if (_kcDrag.y < r.top + edge + 30) dy = -Math.ceil((r.top + edge + 30 - _kcDrag.y) / 4);
+    else if (_kcDrag.y > r.bottom - edge) dy = Math.ceil((_kcDrag.y - (r.bottom - edge)) / 4);
+    if (dy) { wrap.scrollTop += Math.max(-24, Math.min(24, dy)); kcDragOver(); }
+  }, 30);
+  kcDragOver();
+}
+
+// Re-evaluates the cell under the pointer: outline green (ok) / red (refused).
+function kcDragOver() {
+  const d = _kcDrag; if (!d || !d.active) return;
+  if (d.ghost) { d.ghost.style.left = d.x + 'px'; d.ghost.style.top = d.y + 'px'; }
+  const el = document.elementFromPoint(d.x, d.y);
+  const cell = el && el.closest ? el.closest('#kc-table-wrap td.kc-cell[data-k]') : null;
+  let target = null, markEl = null;
+  if (cell) {
+    const bEl = el.closest('[data-booking]');
+    const onBooking = bEl && cell.contains(bEl) ? bEl : null;
+    target = { k: cell.getAttribute('data-k'), d: cell.getAttribute('data-d'),
+               bookingId: onBooking ? onBooking.getAttribute('data-booking') : null };
+    markEl = onBooking || cell;
+  }
+  const key = target ? `${target.k}|${target.d}|${target.bookingId || ''}` : '';
+  if (key === d.lastKey) return;
+  d.lastKey = key;
+  kcClearDropMark();
+  d.target = target;
+  d.plan = kcPlanDrop(d, target);
+  if (markEl && d.plan && !d.plan.noop) markEl.classList.add(d.plan.ok ? 'kc-drop-ok' : 'kc-drop-bad');
+}
+
+async function kcFinishDrag() {
+  const d = _kcDrag;
+  const plan = d && d.plan;
+  kcEndDrag();
+  _kcSuppressClick = true;
+  setTimeout(() => { _kcSuppressClick = false; }, 120);
+  if (!plan || plan.noop) return;
+  if (!plan.ok) { showToast(plan.reason, 'error'); return; }
+  if (await kcConfirmDrop(plan)) await kcApplyDrop(plan);
+}
+
+// Wires pointer handlers once on the (persistent) calendar wrapper; cells are
+// re-rendered freely underneath, so everything works by delegation.
+function kcWireDrag(wrap) {
+  if (!wrap || wrap.dataset.dragWired) return;
+  wrap.dataset.dragWired = '1';
+  wrap.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || _kcDrag) return;
+    const bEl = e.target.closest && e.target.closest('[data-booking]');
+    const cell = bEl && bEl.closest('td.kc-cell[data-k]');
+    if (!bEl || !cell || !wrap.contains(cell)) return;
+    const unit = kcUnitFor(bEl.getAttribute('data-booking'));
+    if (!unit) return;
+    _kcDrag = { pointerId: e.pointerId, type: e.pointerType, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY,
+                unit, srcK: cell.getAttribute('data-k'), srcD: cell.getAttribute('data-d'), active: false };
+    if (e.pointerType !== 'mouse') {
+      _kcDrag.holdTimer = setTimeout(() => { if (_kcDrag && !_kcDrag.active) kcStartDrag(); }, KC_HOLD_MS);
+    }
+  });
+  window.addEventListener('pointermove', e => {
+    const d = _kcDrag;
+    if (!d || e.pointerId !== d.pointerId) return;
+    d.x = e.clientX; d.y = e.clientY;
+    if (!d.active) {
+      const dist = Math.hypot(d.x - d.x0, d.y - d.y0);
+      if (d.type === 'mouse') { if (dist > 5) kcStartDrag(); }
+      else if (dist > 8) kcEndDrag();   // moved before the hold finished → it's a scroll
+      return;
+    }
+    kcDragOver();
+  });
+  window.addEventListener('pointerup', e => {
+    const d = _kcDrag;
+    if (!d || e.pointerId !== d.pointerId) return;
+    if (d.active) { d.x = e.clientX; d.y = e.clientY; kcDragOver(); kcFinishDrag(); }
+    else kcEndDrag();
+  });
+  window.addEventListener('pointercancel', e => {
+    if (_kcDrag && e.pointerId === _kcDrag.pointerId) kcEndDrag();
+  });
+  // Once a touch drag has started, stop the browser from scrolling instead.
+  wrap.addEventListener('touchmove', e => { if (_kcDrag && _kcDrag.active) e.preventDefault(); }, { passive: false });
+  // Long-press on touch shouldn't pop the context menu over the drag.
+  wrap.addEventListener('contextmenu', e => { if (_kcDrag) e.preventDefault(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && _kcDrag) kcEndDrag(); });
 }
 
 // ============================================================
