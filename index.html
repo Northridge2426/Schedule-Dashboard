@@ -129,7 +129,7 @@
     .inv-row { padding: 0.6rem 0; border-bottom: 1px solid #f1f5f9; display: flex; align-items: flex-start; gap: 0.75rem; }
     .inv-row:last-child { border-bottom: none; }
     /* Claude Invoice pill (marks a stay for the daily Square draft task) */
-    .ci-pill { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.25rem 0.7rem; border-radius: 99px; font-size: 0.75rem; font-weight: 600; border: 1.5px solid #c4b5fd; background: white; color: #6d28d9; cursor: pointer; }
+    .ci-pill { display: inline-flex; white-space: nowrap; font-family: inherit; align-items: center; gap: 0.3rem; padding: 0.25rem 0.7rem; border-radius: 99px; font-size: 0.75rem; font-weight: 600; border: 1.5px solid #c4b5fd; background: white; color: #6d28d9; cursor: pointer; }
     .ci-pill:hover { background: #f5f3ff; }
     .ci-pill.on { background: #6d28d9; border-color: #6d28d9; color: white; }
     .ci-pill.done { background: #ecfdf5; border-color: #6ee7b7; color: #047857; }
@@ -413,6 +413,7 @@
 
     /* ---- Date chip ---- */
     #today-chip { font-size: 0.8rem; color: #94a3b8; }
+    #build-no { font-size: 0.68rem; color: #94a3b8; white-space: nowrap; }
 
     /* ---- Tabs ---- */
     .tab-bar { background: #1e293b; border-top: 1px solid #334155; display: flex; }
@@ -478,7 +479,11 @@
       </span>
     </div>
     <div style="display:flex;align-items:center;gap:1rem">
-      <span id="today-chip"></span>
+      <div style="display:flex;flex-direction:column;align-items:flex-end;line-height:1.3">
+        <span id="today-chip"></span>
+        <!-- Build number = GitHub commit count. Raise it by one on every push. -->
+        <span id="build-no" title="Dashboard version, 30 December 2026">Build 92</span>
+      </div>
       <button id="logout-btn">Sign out</button>
     </div>
   </header>
@@ -2019,9 +2024,10 @@ function renderInvoices(invoices, bookings) {
           onmouseenter="this.style.background='#f8fafc'" onmouseleave="this.style.background=''">
         <input type="checkbox" class="inv-row-check" title="Mark invoiced" onclick="event.stopPropagation();markGroupSent('${ids}')">
         <div style="flex:1;min-width:0">
-          <div style="font-size:0.875rem"><strong>${ownerOf(g.hh)}</strong>${claudeInvoiceBadge(g.items)}</div>
+          <div style="font-size:0.875rem"><strong>${ownerOf(g.hh)}</strong></div>
           <div style="font-size:0.78rem;color:#64748b">${dogs} · ${dys(g.items.reduce((t, i) => t + (i.days_billed || 0), 0))} · due ${fmtDate(g.items[0].invoice_date)}</div>
         </div>
+        <span style="flex-shrink:0">${ciPillHTML(g.items)}</span>
       </div>`;
     });
   } else {
@@ -2514,11 +2520,46 @@ function ciSquareNo(invs) {
   const n = invs.map(i => i.square_invoice_number).find(Boolean);
   return n ? '#' + ciEsc(n) : '';
 }
-function claudeInvoiceBadge(invs) {
-  const s = ciState(invs);
-  if (!s) return '';
-  const [cls, txt] = s === 'requested' ? ['badge-purple', 'Claude Invoice'] : s === 'drafted' ? ['badge-green', 'Square draft'] : ['badge-orange', 'Needs attention'];
-  return ` <span class="badge ${cls}" style="font-size:0.6rem">${txt}</span>`;
+// Other stays of the same customer that could go on the same invoice (e.g. two
+// dogs dropped off on different dates, so booked separately). Combined stays
+// share claude_options.combine_id and become one Square invoice.
+function ciCombineId(invs) { return invs.map(i => i.claude_options?.combine_id).find(Boolean) || null; }
+function ciOtherStays(invs) {
+  const hh = invs[0]?.bookings?.household_id;
+  if (!hh) return [];
+  const mine = stayKey(invs[0].bookings, invs[0].booking_id);
+  const cid  = ciCombineId(invs);
+  const map  = {};
+  (_invoices || []).forEach(i => {
+    if (i.status !== 'pending' || i.bookings?.household_id !== hh) return;
+    const k = stayKey(i.bookings, i.booking_id);
+    if (k !== mine) (map[k] = map[k] || []).push(i);
+  });
+  return Object.values(map)
+    .map(g => ({ invs: g, on: !!cid && ciCombineId(g) === cid }))
+    .filter(o => o.on || (ciState(o.invs) !== 'drafted' && !ciIsManual(o.invs)));
+}
+function ciDogNames(invs) { return [...new Set(invs.map(i => i.bookings?.dog_name || '?'))].join(', '); }
+// Dropped off and picked up on the same date: flat same-day rate, no discounts.
+function ciSameDay(invs) {
+  const ins  = invs.map(i => (stayLegs((_bookings || []).find(b => b.id === i.booking_id))[0] || i.bookings || {}).check_in_date).filter(Boolean).sort();
+  const outs = invs.map(i => i.bookings?.check_out_date).filter(Boolean).sort();
+  return !!ins.length && !!outs.length && ins[0] === outs[outs.length - 1];
+}
+// The pill itself, for one stay's pending invoice rows.
+function ciPillHTML(pend) {
+  if (!pend.length || ciIsManual(pend)) return '';
+  const s = ciState(pend);
+  const [cls, label] = s === 'requested' ? ['on',   '✓ Claude Invoice']
+                     : s === 'drafted'   ? ['done', `Square draft ${ciSquareNo(pend)}`]
+                     : s === 'attention' ? ['warn', '⚠ Needs attention']
+                     :                     ['',     'Claude Invoice'];
+  return `<button type="button" class="ci-pill ${cls}" onclick="event.stopPropagation();openClaudeInvoice('${pend.map(i => i.id).join(',')}')">${label}</button>`;
+}
+// Every invoice row of the same stay as this one.
+function ciStayInvoices(inv) {
+  const k = stayKey(inv.bookings, inv.booking_id);
+  return (_invoices || []).filter(i => i.bookings?.household_id === inv.bookings?.household_id && stayKey(i.bookings, i.booking_id) === k);
 }
 function claudeInvoiceRowHTML(invs) {
   const pend = invs.filter(i => i.status === 'pending');
@@ -2529,18 +2570,14 @@ function claudeInvoiceRowHTML(invs) {
   if (ciIsManual(invs)) {
     return `<div class="ci-row"><span class="ci-pill off" title="This customer is always invoiced by hand">Manual invoice only</span></div>`;
   }
-  const ids = pend.map(i => i.id).join(',');
   const s   = ciState(pend);
   const msg = pend.map(i => i.claude_message).find(Boolean);
-  const pill = s === 'requested' ? ['on',   '✓ Claude Invoice']
-             : s === 'drafted'   ? ['done', `Square draft ${ciSquareNo(pend)}`]
-             : s === 'attention' ? ['warn', '⚠ Needs attention']
-             :                     ['',     'Claude Invoice'];
-  const text = s === 'requested' ? 'Waiting for the next 12:45 run to create the Square draft.'
+  const withNames = s ? ciOtherStays(pend).filter(o => o.on).map(o => ciDogNames(o.invs)).join(', ') : '';
+  const text = s === 'requested' ? `Waiting for the next 12:45 run to create the Square draft${withNames ? `, on one invoice with ${withNames}` : ''}.`
              : s === 'drafted'   ? (msg || 'Review and send it in Square. It is marked Invoiced here at the next run after that.')
              : s === 'attention' ? (msg || 'Claude could not draft this one.')
              : '';
-  return `<div class="ci-row"><button class="ci-pill ${pill[0]}" onclick="openClaudeInvoice('${ids}')">${pill[1]}</button>${text ? `<span class="ci-msg">${ciEsc(text)}</span>` : ''}</div>`;
+  return `<div class="ci-row">${ciPillHTML(pend)}${text ? `<span class="ci-msg">${ciEsc(text)}</span>` : ''}</div>`;
 }
 
 function openClaudeInvoice(idsCsv) {
@@ -2559,15 +2596,26 @@ function openClaudeInvoice(idsCsv) {
   };
   const feeVal  = k => opt?.fees ? (opt.fees[k] || '') : (flag[k] ? 'charge' : '');
   const ownFood = opt ? opt.own_food !== false : hh?.own_food_default !== false;
-  const dogs    = [...new Set(invs.map(i => i.bookings?.dog_name || '?'))].join(', ');
+  const dogs    = ciDogNames(invs);
+  const sameDay = ciSameDay(invs);
+  const others  = ciOtherStays(invs);
   const withItems = invs.filter((i, n) => n === 0 || itemsForBooking(i.booking_id).length);
   const itemEditors = withItems.map(i => `${withItems.length > 1 ? `<div style="font-size:0.74rem;color:#64748b;margin-top:0.4rem">${ciEsc(i.bookings?.dog_name)}</div>` : ''}<div id="ci-items-${i.id}">${invoiceItemsHTML(i.booking_id, 'ci-items-' + i.id)}</div>`).join('');
 
   const drafted = s === 'drafted';
   const body = `
-    <div style="font-size:0.85rem;color:#475569;margin-bottom:0.75rem"><strong>${ciEsc(dogs)}</strong> · ${fmtBilling(invs[0].days_billed, invs[0].weeks_billed)}${invs.length > 1 ? ' each' : ''}</div>
+    <div style="font-size:0.85rem;color:#475569;margin-bottom:0.75rem"><strong>${ciEsc(dogs)}</strong> · ${sameDay ? 'same-day boarding' : fmtBilling(invs[0].days_billed, invs[0].weeks_billed)}${invs.length > 1 ? ' each' : ''}</div>
     ${drafted ? `<div class="mb-owner-note" style="margin-bottom:0.75rem">A draft (${ciSquareNo(invs) || 'no number'}) is already in Square. To have it made again, delete that draft in Square first, then press the button below.</div>` : ''}
-    <div class="form-check" style="margin-bottom:0.75rem"><input type="checkbox" id="ci-ownfood" ${ownFood ? 'checked' : ''}><label for="ci-ownfood">Own food discount (12.5%)</label></div>
+    ${others.map((o, n) => {
+      const f = {
+        after_hours_dropoff: o.invs.some(i => i.outside_hours_dropoff), after_hours_pickup: o.invs.some(i => i.outside_window_pickup),
+        offsite_pickup: o.invs.some(i => i.bookings?.off_site_pickup),  offsite_delivery: o.invs.some(i => i.off_site_delivery),
+      };
+      const ks = Object.keys(f).filter(k => f[k]).join(',');
+      return `<div class="form-check" style="margin-bottom:0.4rem"><input type="checkbox" class="ci-combine" id="ci-combine-${n}" data-ids="${o.invs.map(i => i.id).join(',')}" data-fees="${ks}" ${o.on ? 'checked' : ''} onchange="ciCombineChanged(this)"><label for="ci-combine-${n}">Put ${ciEsc(ciDogNames(o.invs))} (${fmtDate(o.invs[0].bookings?.check_in_date)} → ${fmtDate(o.invs[0].bookings?.check_out_date)}) on the same invoice</label></div>`;
+    }).join('')}
+    <div class="form-check" style="margin-bottom:0.75rem;${sameDay ? 'display:none' : ''}"><input type="checkbox" id="ci-ownfood" ${ownFood ? 'checked' : ''}><label for="ci-ownfood">Own food discount (12.5%)</label></div>
+    ${sameDay ? `<div style="font-size:0.8rem;color:#64748b;margin-bottom:0.75rem">Same-day stays are charged the flat $65 with no discounts.</div>` : ''}
     <div class="form-field">
       <label>Fees</label>
       ${CI_FEES.map(([k, l]) => `<div class="ci-fee"><span>${l}</span><select id="ci-fee-${k}">
@@ -2585,29 +2633,42 @@ function openClaudeInvoice(idsCsv) {
       <label>Anything unusual? (note to Claude)</label>
       <textarea id="ci-note" rows="3" placeholder="e.g. Bill 2 days only, one day was prepaid last time">${ciEsc(opt?.note || '')}</textarea>
     </div>`;
-  openModal('Claude Invoice — ' + (hh ? hh.owner_name : 'Unassigned'), body, () => saveClaudeInvoice(ids, hh, drafted),
+  openModal('Claude Invoice — ' + (hh ? hh.owner_name : 'Unassigned'), body, () => saveClaudeInvoice(ids, hh, drafted, sameDay),
     drafted ? 'Make a new draft' : s ? 'Save' : 'Mark for Claude');
   if (s) {
     const btn = document.createElement('button');
     btn.className = 'btn btn-danger'; btn.id = 'ci-remove'; btn.textContent = drafted ? 'Unlink from Claude' : 'Remove mark';
-    btn.onclick = () => clearClaudeInvoice(ids);
+    btn.onclick = () => clearClaudeInvoice([...ids, ...others.filter(o => o.on).flatMap(o => o.invs.map(i => i.id))]);
     document.getElementById('modal-footer').prepend(btn);
   }
 }
 
-async function saveClaudeInvoice(ids, hh, redo) {
+// Ticking a second stay brings its check-out fees onto the combined invoice.
+function ciCombineChanged(cb) {
+  if (!cb.checked) return;
+  (cb.dataset.fees || '').split(',').filter(Boolean).forEach(k => {
+    const el = document.getElementById('ci-fee-' + k);
+    if (el && !el.value) el.value = 'charge';
+  });
+}
+
+async function saveClaudeInvoice(ids, hh, redo, sameDay) {
   const note = (document.getElementById('ci-note').value || '').trim();
   const fees = {};
   CI_FEES.forEach(([k]) => { const v = document.getElementById('ci-fee-' + k).value; if (v) fees[k] = v; });
   const own_food = document.getElementById('ci-ownfood').checked;
+  const combined = [...document.querySelectorAll('.ci-combine:checked')].flatMap(c => c.dataset.ids.split(','));
+  const allIds = [...ids, ...combined];
+  const options = { own_food, fees, note, requested_by: _userEmail || null };
+  if (combined.length) options.combine_id = crypto.randomUUID();
   let q = db.from('invoices').update({
     claude_status: 'requested',
     claude_requested_at: new Date().toISOString(),
-    claude_options: { own_food, fees, note, requested_by: _userEmail || null },
+    claude_options: options,
     claude_message: null,
     square_invoice_id: null,
     square_invoice_number: null,
-  }).in('id', ids).eq('status', 'pending');
+  }).in('id', allIds).eq('status', 'pending');
   // If the task drafted this stay after the page was loaded, don't queue it twice.
   if (!redo) q = q.or('claude_status.is.null,claude_status.neq.drafted');
   const { data, error } = await q.select('id');
@@ -2618,7 +2679,7 @@ async function saveClaudeInvoice(ids, hh, redo) {
     await loadAll();
     return;
   }
-  if (hh && hh.own_food_default !== own_food) {
+  if (hh && !sameDay && hh.own_food_default !== own_food) {
     await db.from('households').update({ own_food_default: own_food }).eq('id', hh.id);
   }
   closeModal();
@@ -7114,6 +7175,7 @@ function openInvoiceDetail(id) {
       <div style="font-size:0.7rem;text-transform:uppercase;color:#94a3b8;margin-bottom:0.4rem">Store purchases / invoice items</div>
       <div id="inv-items">${invoiceItemsHTML(i.booking_id, 'inv-items')}</div>
     </div>
+    ${claudeInvoiceRowHTML(ciStayInvoices(i))}
     <div style="margin-top:1rem;display:flex;gap:0.5rem;flex-wrap:wrap">
       ${i.status === 'pending' ? `<button class="btn btn-sm btn-secondary" onclick="markInvoiceSent('${i.id}');closeModal()">Mark Sent</button>` : ''}
       ${i.status !== 'paid' ? `<button class="btn btn-sm btn-success" onclick="markInvoicePaid('${i.id}');closeModal()">Mark Paid</button>` : ''}
